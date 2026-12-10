@@ -16,7 +16,13 @@ import type {
   ReviewerRole
 } from '../types/domain.js';
 import { AKAD_METADATA } from '../types/domain.js';
-import { packageCampaignBrief, slugifyCampaign } from './packager.js';
+import {
+  assertValidBriefGovernanceAnchor,
+  PackageGovernanceAnchorError,
+  packageCampaignBrief,
+  slugifyCampaign
+} from './packager.js';
+import type { GovernanceAnchorAttestation } from '../types/domain.js';
 
 const VALID_REVIEWER_ROLES = new Set<ReviewerRole>([
   'DPS',
@@ -68,6 +74,7 @@ interface CampaignRow {
   distribution_cost_idr: number;
   target_raise_idr: number;
   honest_sroi_multiple: number | null;
+  governance_anchor_json: string | null;
   status: CampaignStatus;
   published_at: string | null;
   created_at: string;
@@ -172,6 +179,9 @@ function mapCampaignRow(
     distributionCostIdr: row.distribution_cost_idr,
     targetRaiseIdr: row.target_raise_idr,
     honestSroiMultiple: row.honest_sroi_multiple,
+    governanceAnchor: row.governance_anchor_json
+      ? (JSON.parse(row.governance_anchor_json) as GovernanceAnchorAttestation)
+      : null,
     status: row.status,
     publishedAt: row.published_at,
     createdAt: row.created_at,
@@ -215,7 +225,17 @@ export function createCampaign(
   const now = new Date().toISOString();
   const meta = AKAD_METADATA[brief.akadType];
 
-  const variants = packageCampaignBrief(campaignId, { ...brief, slug });
+  let verifiedAnchor: GovernanceAnchorAttestation | null = null;
+  let variants: CampaignVariantRecord[];
+  try {
+    verifiedAnchor = assertValidBriefGovernanceAnchor(brief.governanceAnchor);
+    variants = packageCampaignBrief(campaignId, { ...brief, slug });
+  } catch (err) {
+    if (err instanceof PackageGovernanceAnchorError) {
+      throw new GovernanceGateError('INVALID_INPUT', err.message, 422);
+    }
+    throw err;
+  }
   const totalBlockers = variants.reduce((sum, v) => sum + v.blockerCount, 0);
   const initialStatus: CampaignStatus =
     totalBlockers > 0 ? 'LINT_BLOCKED' : 'PENDING_DPS_REVIEW';
@@ -228,9 +248,9 @@ export function createCampaign(
         accounting_standard, blended_layer, nazhir_name, stbpn_number,
         lks_pwu_name, laz_permit_number, official_landing_url,
         beneficiary_summary, impact_report_summary, distribution_cost_idr,
-        target_raise_idr, honest_sroi_multiple, status, published_at,
+        target_raise_idr, honest_sroi_multiple, governance_anchor_json, status, published_at,
         created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       toSqlValue(campaignId),
       toSqlValue(slug),
@@ -250,6 +270,7 @@ export function createCampaign(
       toSqlValue(Math.max(0, Math.round(brief.distributionCostIdr ?? 0))),
       toSqlValue(Math.max(0, Math.round(brief.targetRaiseIdr ?? 0))),
       toSqlValue(brief.honestSroiMultiple ?? null),
+      toSqlValue(verifiedAnchor ? JSON.stringify(verifiedAnchor) : null),
       toSqlValue(initialStatus),
       toSqlValue(brief.publishedAt ?? null),
       toSqlValue(now),
@@ -582,4 +603,45 @@ export function markCampaignPublished(
   ).run('PUBLISHED', ts, ts, campaign.id);
 
   return getCampaign(db, campaign.id)!;
+}
+
+export function exportCampaignPackage(
+  db: DatabaseSync,
+  campaignId: string,
+  overrideAnchor?: unknown
+): {
+  campaignId: string;
+  slug: string;
+  episodeId: string;
+  status: CampaignStatus;
+  governanceAnchor: GovernanceAnchorAttestation | null;
+  attested: boolean;
+  variants: CampaignVariantRecord[];
+} {
+  const campaign = getCampaign(db, campaignId);
+  if (!campaign) {
+    throw new GovernanceGateError('NOT_FOUND', 'Kampanye tidak ditemukan.', 404);
+  }
+
+  let anchor = campaign.governanceAnchor;
+  if (overrideAnchor !== undefined && overrideAnchor !== null) {
+    try {
+      anchor = assertValidBriefGovernanceAnchor(overrideAnchor);
+    } catch (err) {
+      if (err instanceof PackageGovernanceAnchorError) {
+        throw new GovernanceGateError('INVALID_INPUT', err.message, 422);
+      }
+      throw err;
+    }
+  }
+
+  return {
+    campaignId: campaign.id,
+    slug: campaign.slug,
+    episodeId: campaign.episodeId,
+    status: campaign.status,
+    governanceAnchor: anchor,
+    attested: anchor !== null,
+    variants: campaign.variants
+  };
 }

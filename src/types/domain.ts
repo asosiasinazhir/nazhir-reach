@@ -100,6 +100,34 @@ export interface CampaignBriefInput {
   targetRaiseIdr?: number;
   honestSroiMultiple?: number;
   publishedAt?: string;
+  governanceAnchor?: GovernanceAnchorAttestation | null;
+}
+
+export interface GovernanceAnchorAttestation {
+  contract: string;
+  bundle_id?: string | null;
+  node_id?: string | null;
+  policy_epoch: number;
+  max_nazhir_share_ratio: number;
+  require_full_mdr_subsidy: boolean;
+  sub_ledger_merkle_root: string;
+  bundle_digest: string;
+  policy_hash?: string | null;
+}
+
+export interface GovernanceAnchorValidationResult {
+  valid: boolean;
+  errors: string[];
+  attestation?: {
+    contract: 'waqf-governance-anchor-v1';
+    bundle_id: string | null;
+    node_id: string | null;
+    policy_epoch: number;
+    max_nazhir_share_ratio: number;
+    require_full_mdr_subsidy: boolean;
+    sub_ledger_merkle_root: string;
+    bundle_digest: string;
+  };
 }
 
 export interface CampaignVariantRecord {
@@ -156,6 +184,7 @@ export interface CampaignRecord {
   distributionCostIdr: number;
   targetRaiseIdr: number;
   honestSroiMultiple: number | null;
+  governanceAnchor: GovernanceAnchorAttestation | null;
   status: CampaignStatus;
   publishedAt: string | null;
   createdAt: string;

@@ -653,6 +653,18 @@ export function renderDashboardHtml(port: number | string): string {
             </div>
           </div>
           <form id="sroi-form">
+            <div style="margin-bottom:12px;">
+              <label for="sroi-preset-select">Preset Institusional SROI</label>
+              <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                <select id="sroi-preset-select" style="flex:1;">
+                  <option value="">Input Kustom Manual</option>
+                  <option value="amal-produktif-wakaf-air-2026">Wakaf Air Bersih (Amal Produktif 2026 · 1 : 4,11)</option>
+                  <option value="wakaf-sumur-pertanian-garut">Wakaf Sumur Bor &amp; Irigasi Garut (1 : 3,32)</option>
+                  <option value="zakat-pemberdayaan-umkm-syariah">ZIS De-Risking UMKM Kuliner Halal (PSAK 109)</option>
+                </select>
+                <button type="button" class="btn btn-sm" id="btn-apply-sroi-preset">Muat Preset 1 : 4,11</button>
+              </div>
+            </div>
             <label>Nama Program</label>
             <input name="programName" value="Wakaf Sumur Bor & Irigasi Tetes Garut" style="margin-bottom:12px;" />
             <div class="field-grid">
@@ -709,6 +721,39 @@ export function renderDashboardHtml(port: number | string): string {
           </div>
           <div id="sroi-output"></div>
         </div>
+      </div>
+
+      <div class="card" id="institutional-sroi-proof-card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Institutional SROI 1 : 4,11 &amp; Governance Attestation Proof</h2>
+            <p class="card-sub">Jembatan audit dampak <span class="mono">honest-sroi-v1</span> ke kontrak kriptografis <span class="mono">waqf-governance-anchor-v1</span> (UU No. 41/2004 &amp; PSAK 412)</p>
+          </div>
+          <span class="badge badge-emerald mono">waqf-governance-anchor-v1</span>
+        </div>
+        <div class="grid-4" style="margin-bottom:14px;">
+          <div class="card" style="background: var(--bg-deep);">
+            <div class="kpi-label">Benchmark Wakaf Air 2026</div>
+            <div class="kpi-value" style="color: var(--gold);">1 : 4,11</div>
+            <div class="kpi-foot">500 KK · Deadweight 20% · Attribution 25% · Diskonto 6%</div>
+          </div>
+          <div class="card" style="background: var(--bg-deep);">
+            <div class="kpi-label">Hak Kelola Nazhir Maks</div>
+            <div class="kpi-value">&le; 10%</div>
+            <div class="kpi-foot">Pasal 12 UU No. 41/2004 (<span class="mono">max_nazhir_share_ratio &le; 0.10</span>)</div>
+          </div>
+          <div class="card" style="background: var(--bg-deep);">
+            <div class="kpi-label">Subsidi MDR Wakaf</div>
+            <div class="kpi-value" style="color: var(--emerald);">100%</div>
+            <div class="kpi-foot">Pokok Wakaf Utuh (<span class="mono">require_full_mdr_subsidy: true</span>)</div>
+          </div>
+          <div class="card" style="background: var(--bg-deep);">
+            <div class="kpi-label">Verifikasi Paket Kampanye</div>
+            <div class="kpi-value mono" style="font-size:16px;">HTTP 422 Gate</div>
+            <div class="kpi-foot">Tolak otomatis root/digest rusak atau rasio &gt; 10%</div>
+          </div>
+        </div>
+        <pre id="sroi-anchor-proof-box" class="codebox">Memuat sampel atestasi waqf-governance-anchor-v1 untuk amal-produktif-wakaf-air-2026...</pre>
       </div>
     </section>
   </main>
@@ -960,6 +1005,75 @@ export function renderDashboardHtml(port: number | string): string {
       }
     });
 
+    let sroiPresetsCache = [];
+
+    async function loadSroiPresets() {
+      const res = await fetch('/api/sroi/presets');
+      const data = await res.json();
+      sroiPresetsCache = data.presets || [];
+      const sel = document.getElementById('sroi-preset-select');
+      if (sroiPresetsCache.length) {
+        const opts = ['<option value="">Input Kustom Manual</option>'].concat(
+          sroiPresetsCache.map((p) => '<option value="' + p.id + '">' + p.shortLabel + '</option>')
+        );
+        sel.innerHTML = opts.join('');
+        sel.value = 'amal-produktif-wakaf-air-2026';
+        renderAnchorProofBox(sroiPresetsCache[0]);
+      }
+    }
+
+    function renderAnchorProofBox(preset) {
+      const box = document.getElementById('sroi-anchor-proof-box');
+      if (!box || !preset) return;
+      box.textContent = JSON.stringify({
+        presetId: preset.id,
+        honestSroiRatio: preset.computedPreview?.honestSroiRatio,
+        governanceAnchor: preset.sampleGovernanceAnchor
+      }, null, 2);
+    }
+
+    async function applySelectedSroiPreset(presetIdOverride) {
+      const sel = document.getElementById('sroi-preset-select');
+      const presetId = presetIdOverride || sel.value || 'amal-produktif-wakaf-air-2026';
+      sel.value = presetId;
+      const preset = sroiPresetsCache.find((p) => p.id === presetId);
+      if (preset && preset.input && preset.input.streams && preset.input.streams[0]) {
+        const form = document.getElementById('sroi-form');
+        const s = preset.input.streams[0];
+        form.elements.programName.value = preset.input.programName || preset.programName;
+        form.elements.totalInvestmentIdr.value = String(preset.input.totalInvestmentIdr);
+        form.elements.discountRatePct.value = String(preset.input.discountRatePct ?? 6);
+        form.elements.beneficiaryCount.value = String(s.beneficiaryCount);
+        form.elements.grossUnitValueIdr.value = String(s.grossUnitValueIdr);
+        form.elements.deadweightPct.value = String(s.deadweightPct);
+        form.elements.displacementPct.value = String(s.displacementPct);
+        form.elements.attributionPct.value = String(s.attributionPct);
+        form.elements.dropOffPct.value = String(s.dropOffPct);
+        form.elements.benefitPeriodYears.value = String(s.benefitPeriodYears);
+        renderAnchorProofBox(preset);
+      }
+      const res = await fetch('/api/sroi/calculate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ presetId })
+      });
+      const r = await res.json();
+      renderSroiResult(r);
+    }
+
+    function renderSroiResult(r) {
+      document.getElementById('sroi-band-badge').textContent = r.credibilityBand;
+      document.getElementById('sroi-output').innerHTML =
+        '<table><tbody>' +
+        '<tr><td>Vanity Gross Value (Tanpa Diskon)</td><td class="mono" style="text-align:right">' + fmtIdr(r.grossUndiscountedTotalIdr) + ' (' + r.naiveVanityRatio + 'x)</td></tr>' +
+        '<tr><td>Total Potongan Haircut (Deadweight/Attribution/Drop-off/PV)</td><td class="mono" style="text-align:right; color: var(--amber)">-' + r.haircutPct + '%</td></tr>' +
+        '<tr><td>Present Value Manfaat Bersih</td><td class="mono" style="text-align:right">' + fmtIdr(r.presentValueBenefitsIdr) + '</td></tr>' +
+        '<tr><td>Net Present Social Value (NPSV)</td><td class="mono" style="text-align:right">' + fmtIdr(r.netPresentSocialValueIdr) + '</td></tr>' +
+        '<tr><th>Honest Discounted SROI Ratio</th><th class="mono" style="text-align:right; font-size:18px; color: var(--emerald)">' + r.honestSroiRatio + 'x</th></tr>' +
+        '</tbody></table>' +
+        '<p style="font-size:12.5px; color:var(--text-muted); margin-top:12px;">' + r.methodologyNote + '</p>';
+    }
+
     async function runSroiCalc(e) {
       if (e) e.preventDefault();
       const fd = new FormData(document.getElementById('sroi-form'));
@@ -984,19 +1098,14 @@ export function renderDashboardHtml(port: number | string): string {
         body: JSON.stringify(payload)
       });
       const r = await res.json();
-      document.getElementById('sroi-band-badge').textContent = r.credibilityBand;
-      document.getElementById('sroi-output').innerHTML =
-        '<table><tbody>' +
-        '<tr><td>Vanity Gross Value (Tanpa Diskon)</td><td class="mono" style="text-align:right">' + fmtIdr(r.grossUndiscountedTotalIdr) + ' (' + r.naiveVanityRatio + 'x)</td></tr>' +
-        '<tr><td>Total Potongan Haircut (Deadweight/Attribution/Drop-off/PV)</td><td class="mono" style="text-align:right; color: var(--amber)">-' + r.haircutPct + '%</td></tr>' +
-        '<tr><td>Present Value Manfaat Bersih</td><td class="mono" style="text-align:right">' + fmtIdr(r.presentValueBenefitsIdr) + '</td></tr>' +
-        '<tr><td>Net Present Social Value (NPSV)</td><td class="mono" style="text-align:right">' + fmtIdr(r.netPresentSocialValueIdr) + '</td></tr>' +
-        '<tr><th>Honest Discounted SROI Ratio</th><th class="mono" style="text-align:right; font-size:18px; color: var(--emerald)">' + r.honestSroiRatio + 'x</th></tr>' +
-        '</tbody></table>' +
-        '<p style="font-size:12.5px; color:var(--text-muted); margin-top:12px;">' + r.methodologyNote + '</p>';
+      renderSroiResult(r);
     }
 
     document.getElementById('sroi-form').addEventListener('submit', runSroiCalc);
+    document.getElementById('btn-apply-sroi-preset').addEventListener('click', () => applySelectedSroiPreset());
+    document.getElementById('sroi-preset-select').addEventListener('change', (e) => {
+      if (e.target.value) applySelectedSroiPreset(e.target.value);
+    });
     document.getElementById('btn-digest-preview').addEventListener('click', async () => {
       const res = await fetch('/api/notifications/digest', {
         method: 'POST',
@@ -1009,6 +1118,7 @@ export function renderDashboardHtml(port: number | string): string {
 
     loadAnalytics();
     loadCampaigns();
+    loadSroiPresets();
     runLinter();
     runSroiCalc();
   </script>

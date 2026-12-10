@@ -4,10 +4,20 @@ import type {
   AudienceSegment,
   CampaignBriefInput,
   CampaignVariantRecord,
-  ChannelPlatform
+  ChannelPlatform,
+  GovernanceAnchorAttestation
 } from '../types/domain.js';
 import { AKAD_METADATA } from '../types/domain.js';
 import { lintCampaignCopy } from '../linter/engine.js';
+import { validateGovernanceAnchorAttestation } from '../sroi/presets.js';
+
+export class PackageGovernanceAnchorError extends Error {
+  public readonly statusCode = 422;
+  constructor(message: string) {
+    super(message);
+    this.name = 'PackageGovernanceAnchorError';
+  }
+}
 
 export const SUPPORTED_CHANNELS: readonly ChannelPlatform[] = [
   'instagram',
@@ -171,10 +181,24 @@ function buildCopyBody(
   return { headline: impactHeadlines[channel], copyText, ctaLabel };
 }
 
+export function assertValidBriefGovernanceAnchor(
+  anchor: unknown
+): GovernanceAnchorAttestation | null {
+  if (anchor === undefined || anchor === null) {
+    return null;
+  }
+  const check = validateGovernanceAnchorAttestation(anchor);
+  if (!check.valid || !check.attestation) {
+    throw new PackageGovernanceAnchorError(check.errors.join(' '));
+  }
+  return check.attestation;
+}
+
 export function packageCampaignBrief(
   campaignId: string,
   brief: CampaignBriefInput
 ): CampaignVariantRecord[] {
+  assertValidBriefGovernanceAnchor(brief.governanceAnchor);
   const slug = brief.slug?.trim()
     ? slugifyCampaign(brief.slug)
     : slugifyCampaign(brief.title);
@@ -225,4 +249,23 @@ export function packageCampaignBrief(
   }
 
   return variants;
+}
+
+export function buildCampaignPackageWithGovernance(
+  campaignId: string,
+  brief: CampaignBriefInput
+): {
+  campaignId: string;
+  governanceAnchor: GovernanceAnchorAttestation | null;
+  attested: boolean;
+  variants: CampaignVariantRecord[];
+} {
+  const governanceAnchor = assertValidBriefGovernanceAnchor(brief.governanceAnchor);
+  const variants = packageCampaignBrief(campaignId, brief);
+  return {
+    campaignId,
+    governanceAnchor,
+    attested: governanceAnchor !== null,
+    variants
+  };
 }

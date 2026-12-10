@@ -9,6 +9,7 @@ import {
 import {
   approveCampaign,
   createCampaign,
+  exportCampaignPackage,
   getCampaign,
   GovernanceGateError,
   listCampaigns,
@@ -19,6 +20,12 @@ import { lintCampaignCopy } from './linter/engine.js';
 import { dispatchExecutiveDigest } from './notifications/dispatcher.js';
 import { buildOdooSyncPayload, exportOdooCsv } from './odoo/exporter.js';
 import { calculateHonestSroi, SroiValidationError } from './sroi/calculator.js';
+import {
+  getInstitutionalSroiPreset,
+  INSTITUTIONAL_SROI_PRESETS,
+  resolveSroiInputWithPreset,
+  validateGovernanceAnchorAttestation
+} from './sroi/presets.js';
 import type {
   ApprovalGateInput,
   CampaignBriefInput,
@@ -170,11 +177,34 @@ export function createApp(
     return c.json(overview);
   });
 
+  app.get('/api/sroi/presets', (c) =>
+    c.json({
+      ok: true,
+      contract: 'honest-sroi-v1',
+      total: INSTITUTIONAL_SROI_PRESETS.length,
+      presets: INSTITUTIONAL_SROI_PRESETS
+    })
+  );
+
   app.post('/api/sroi/calculate', async (c) => {
     try {
-      const body = (await c.req.json()) as SroiInput;
-      const result = calculateHonestSroi(body);
-      return c.json(result);
+      const body = (await c.req.json()) as Partial<SroiInput> & {
+        presetId?: string;
+      };
+      const resolvedInput = resolveSroiInputWithPreset(body);
+      const result = calculateHonestSroi(resolvedInput);
+      const preset = body.presetId
+        ? getInstitutionalSroiPreset(body.presetId)
+        : undefined;
+      return c.json({
+        ...result,
+        ...(preset
+          ? {
+              presetId: preset.id,
+              sampleGovernanceAnchor: preset.sampleGovernanceAnchor
+            }
+          : {})
+      });
     } catch (err) {
       if (err instanceof SroiValidationError) {
         return c.json({ error: err.message }, 400);
@@ -183,9 +213,125 @@ export function createApp(
     }
   });
 
+  app.get('/api/campaigns/:id/export', (c) => {
+    try {
+      const anchorParam = c.req.query('governanceAnchor');
+      let overrideAnchor: unknown;
+      if (anchorParam !== undefined) {
+        try {
+          overrideAnchor = JSON.parse(anchorParam);
+        } catch {
+          return c.json(
+            {
+              error: 'governanceAnchor query harus berupa JSON valid.',
+              code: 'INVALID_INPUT'
+            },
+            422
+          );
+        }
+      }
+      const pkg = exportCampaignPackage(db, c.req.param('id'), overrideAnchor);
+      return c.json(pkg);
+    } catch (err) {
+      if (err instanceof GovernanceGateError) {
+        return c.json(
+          { error: err.message, code: err.code },
+          err.statusCode as 404 | 422
+        );
+      }
+      throw err;
+    }
+  });
+
+  app.post('/api/campaigns/:id/export', async (c) => {
+    try {
+      let body: { governanceAnchor?: unknown } = {};
+      try {
+        body = (await c.req.json()) as { governanceAnchor?: unknown };
+      } catch {
+        body = {};
+      }
+      const pkg = exportCampaignPackage(
+        db,
+        c.req.param('id'),
+        body.governanceAnchor
+      );
+      return c.json(pkg);
+    } catch (err) {
+      if (err instanceof GovernanceGateError) {
+        return c.json(
+          { error: err.message, code: err.code },
+          err.statusCode as 404 | 422
+        );
+      }
+      throw err;
+    }
+  });
+
   app.get('/api/export/odoo/json', (c) => {
     const transactions = listTransactions(db);
     const payload = buildOdooSyncPayload(transactions);
+    const anchorParam = c.req.query('governanceAnchor');
+    if (anchorParam !== undefined) {
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(anchorParam);
+      } catch {
+        return c.json(
+          {
+            error: 'governanceAnchor query harus berupa JSON valid.',
+            code: 'INVALID_GOVERNANCE_ANCHOR'
+          },
+          422
+        );
+      }
+      const check = validateGovernanceAnchorAttestation(parsed);
+      if (!check.valid || !check.attestation) {
+        return c.json(
+          {
+            error: check.errors.join(' '),
+            code: 'INVALID_GOVERNANCE_ANCHOR',
+            errors: check.errors
+          },
+          422
+        );
+      }
+      return c.json({
+        ...payload,
+        governanceAnchor: check.attestation,
+        governanceAttested: true
+      });
+    }
+    return c.json(payload);
+  });
+
+  app.post('/api/export/odoo/json', async (c) => {
+    let body: { governanceAnchor?: unknown } = {};
+    try {
+      body = (await c.req.json()) as { governanceAnchor?: unknown };
+    } catch {
+      body = {};
+    }
+    const transactions = listTransactions(db);
+    const payload = buildOdooSyncPayload(transactions);
+    if (body.governanceAnchor !== undefined) {
+      const check = validateGovernanceAnchorAttestation(body.governanceAnchor);
+      if (!check.valid || !check.attestation) {
+        return c.json(
+          {
+            error: check.errors.join(' '),
+            code: 'INVALID_GOVERNANCE_ANCHOR',
+            errors: check.errors
+          },
+          422
+        );
+      }
+      return c.json({
+        ...payload,
+        governanceAnchor: check.attestation,
+        governanceAttested: true
+      });
+    }
     return c.json(payload);
   });
 

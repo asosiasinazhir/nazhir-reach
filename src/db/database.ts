@@ -49,6 +49,7 @@ export function openDatabase(dbPath: string = 'data/nazhir-reach.db'): DatabaseS
       distribution_cost_idr INTEGER NOT NULL DEFAULT 0,
       target_raise_idr INTEGER NOT NULL DEFAULT 0,
       honest_sroi_multiple REAL,
+      governance_anchor_json TEXT,
       status TEXT NOT NULL,
       published_at TEXT,
       created_at TEXT NOT NULL,
@@ -136,6 +137,11 @@ export function openDatabase(dbPath: string = 'data/nazhir-reach.db'): DatabaseS
       created_at TEXT NOT NULL
     );
   `);
+
+  const campaignCols = db.prepare('PRAGMA table_info(campaigns)').all() as Array<{ name: string }>;
+  if (!campaignCols.some((c) => c.name === 'governance_anchor_json')) {
+    db.exec('ALTER TABLE campaigns ADD COLUMN governance_anchor_json TEXT');
+  }
 
   return db;
 }
